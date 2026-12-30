@@ -13,14 +13,14 @@ function StudyPanel({ mode }: { mode: Mode }) {
     return <section className="lesson-study" aria-label="WAVE straight and adjustable crest">
       <div className="lesson-study-head"><div><p className="lesson-kicker">01 / LEGIBILITY</p><h2>WAVE / straight ↔ crest</h2></div><label className="lesson-slider">Crest phase <input aria-label="Wave crest phase" type="range" min="-90" max="90" value={phase} onChange={(e) => setPhase(Number(e.target.value))} /></label></div>
       <div className="lesson-study-proofs"><div><span>STRAIGHT</span><Proof d={straight} /></div><div><span>ADJUSTABLE WAVE</span><Proof d={crest} /></div></div>
-      <p className="lesson-study-note">Move the crest through the V and inspect the nearest pair before choosing a saved version.</p>
+      <p className="lesson-study-note">Move the crest across the V. Compare WA, AV and VE before choosing a saved version.</p>
     </section>;
   }
   if (mode === 'ar') {
     const contexts = [['منفردة', 'م'], ['أول الكلمة', 'مِلْح'], ['وسط الكلمة', 'قَمَر'], ['آخر الكلمة', 'نَجْم']];
     return <section className="lesson-study lesson-contexts" lang="ar" dir="rtl" aria-label="مواضع الميم الأربعة">
       <div className="lesson-study-head"><div><p className="lesson-kicker">02 / سياق الحرف</p><h2>الميم في أربعة مواضع</h2></div><span>من اليمين إلى اليسار</span></div>
-      <div className="lesson-context-grid">{contexts.map(([label, text]) => { const d = structuredClone(briefs.ar.doc); d.fx = 'straight'; d.ar.text = text; return <article key={label}><span>{label}</span><Proof d={d} highlight="م" /></article>; })}</div>
+      <div className="lesson-context-grid">{contexts.map(([label, text]) => { const d = structuredClone(briefs.ar.doc); d.fx = 'straight'; d.ar.text = text; d.ar.size = 76; return <article key={label}><span>{label}</span><Proof d={d} highlight="م" /></article>; })}</div>
       <p className="lesson-study-note">تظلّ كل كلمة متصلة ومشكّلة كاملة؛ يوضّح التحديد موضع الميم دون فصل الحروف.</p>
     </section>;
   }
@@ -35,7 +35,8 @@ function MixSign() {
   const view = structuredClone(doc);
   if (cover === 'en') view.en.text = '';
   if (cover === 'ar') view.ar.text = '';
-  if (cover !== 'none') view.inline = '';
+  // The destination code and arrow are independent SVG content in Proof; inline text
+  // remains available for the editable field and is never blanked by a cover.
   return <section className="lesson-study mix-sign-study" aria-label="Editable bilingual sign">
     <div className="lesson-study-head"><div><p className="lesson-kicker">03 / ONE SIGN, TWO READINGS</p><h2>Gate · بوابة · <bdi dir="ltr">B-12</bdi> <span aria-label="right-pointing destination arrow">→</span></h2></div><label className="lesson-slider">Viewing distance <input aria-label="Viewing distance" type="range" min="0.75" max="1.5" step="0.05" value={distance} onChange={(e) => setDistance(Number(e.target.value))} /></label></div>
     <div className="mix-sign-proof" style={{ transform: `scale(${1 / distance})` }}><Proof d={view} /></div>
@@ -51,7 +52,7 @@ function MixSign() {
         <label>الحجم <input aria-label="Arabic size" type="range" min="24" max="88" value={doc.ar.size} onChange={(e) => updateRun('ar', 'size', Number(e.target.value))} /></label><label>تباعد السطر <input aria-label="Arabic leading" type="range" min="1" max="2" step="0.05" value={doc.ar.leading} onChange={(e) => updateRun('ar', 'leading', Number(e.target.value))} /></label><label>خط الأساس <input aria-label="Arabic baseline" type="range" min="-40" max="40" value={doc.ar.baseline} onChange={(e) => updateRun('ar', 'baseline', Number(e.target.value))} /></label></fieldset>
     </div>
     <div className="lesson-actions"><button type="button" aria-label="Swap language order · ترتيب اللغتين" onClick={() => setDoc((old) => ({ ...old, layout: old.layout === 'en' ? 'ar' : 'en' }))}>Swap language order · ترتيب اللغتين</button><button type="button" aria-pressed={cover !== 'none'} onClick={() => setCover((old) => old === 'none' ? 'ar' : old === 'ar' ? 'en' : 'none')}>Cover one script</button></div>
-    <div className="lesson-narrow-tests"><div><b>Where is gate (B-12)?</b><span lang="ar" dir="rtl">أين البوابة (<bdi dir="ltr">B-12</bdi>)؟</span></div><div className="lesson-wrap-test" lang="ar" dir="rtl">أين البوابة (<bdi dir="ltr">B-12</bdi>)؟ — Where is gate (<bdi dir="ltr">B-12</bdi>)?</div><small>Check parentheses, hyphen, both question marks, wrapping and copy order at narrow width.</small></div>
+    <div className="lesson-narrow-tests"><div lang="en" dir="ltr">Where is gate (<bdi dir="ltr">B-12</bdi>)?</div><div lang="ar" dir="rtl">أين البوابة (<bdi dir="ltr">B-12</bdi>)؟</div><small>Read and copy the English question first, then the Arabic question.</small></div>
   </section>;
 }
 
@@ -68,15 +69,15 @@ export function Lessons({ mode, open }: { mode: Mode; open: (x: Preset) => void 
   };
   return <section className={`lesson-book lesson-book-${mode}`} lang={mode === 'mix' ? undefined : mode} dir={mode === 'ar' ? 'rtl' : 'ltr'} aria-labelledby="lesson-title">
     <header className="lesson-book-head">
-      <div><p className="lesson-kicker">ORBIT / مَدَار · FIELD NOTES</p><h1 id="lesson-title">{name}</h1></div>
-      <span className="lesson-index">{mode === 'en' ? '01' : mode === 'ar' ? '02' : '03'} / 03</span>
+      <div><p className="lesson-kicker">ORBIT / مَدَار · {arabic ? 'ملاحظات الدرس' : 'FIELD NOTES'}</p><h1 id="lesson-title">{name}</h1></div>
+      <span className="lesson-index">{arabic ? 'الدرس الثاني من ثلاثة' : `${mode === 'en' ? '01' : '03'} / 03`}</span>
     </header>
     <div className="lesson-feature" aria-label={arabic ? 'مثال حي' : 'Live specimen'}>
       <Proof d={briefs[mode].doc} />
-      <div className="lesson-feature-caption"><span>{arabic ? 'مثال قابل للتحرير' : mode === 'mix' ? 'EDITABLE SPECIMEN / عيّنة قابلة للتحرير' : 'LIVE SPECIMEN'}</span><button type="button" onClick={() => open(briefs[mode])}>{arabic ? 'افتحي في مساحة التدريب' : 'Try this brief in Practice Space'}</button></div>
+      <div className="lesson-feature-caption"><span>{arabic ? 'مثال قابل للتحرير' : mode === 'mix' ? 'EDITABLE SPECIMEN / عيّنة قابلة للتحرير' : 'LIVE SPECIMEN'}</span><button type="button" data-launch={`feature-${mode}`} onClick={(event) => { event.currentTarget.focus(); open(briefs[mode]); }}>{arabic ? 'افتحي في مساحة التدريب' : 'Try this brief in Practice Space'}</button></div>
     </div>
     <StudyPanel mode={mode} />
-    <div className="lesson-section-heading"><span>{arabic ? 'مراجع مختارة' : 'Selected references'}</span><span>{String(entries.length).padStart(2, '0')} SOURCES</span></div>
+    <div className="lesson-section-heading"><span>{arabic ? 'مراجع مختارة' : 'Selected references'}</span><span>{arabic ? 'أربعة مراجع' : `${String(entries.length).padStart(2, '0')} SOURCES`}</span></div>
     <ol className="lesson-list">
       {entries.map((lesson, index) => {
         const status = ledger[lesson.url];
@@ -94,22 +95,21 @@ export function Lessons({ mode, open }: { mode: Mode; open: (x: Preset) => void 
             {lesson.taskAr && <p className="lesson-prompt" lang="ar" dir="rtl">{lesson.taskAr}</p>}
             <div className="lesson-actions">
               <a href={lesson.url} target="_blank" rel="noopener noreferrer">{source}<span aria-hidden="true"> ↗</span></a>
-              <button type="button" onClick={() => open(lesson.preset)}>{tryLabel}</button>
+              <button type="button" data-launch={lesson.id} onClick={(event) => { event.currentTarget.focus(); open(lesson.preset); }}>{tryLabel}</button>
             </div>
             {unavailable && <p className="lesson-unavailable" role="status">{arabic ? 'تعذّر التحقق من فتح هذا المرجع. يبقى التمرين متاحًا.' : 'This source could not be verified as available. The exercise remains usable.'}</p>}
-            {status && <small className="lesson-check">{arabic ? 'فُحص في' : 'Checked'} {status.date}{status.status ? ` · HTTP ${status.status}` : ''}{status.note ? ` · ${status.note}` : ''}</small>}
           </div>
         </li>;
       })}
     </ol>
     <section className="lesson-strip" aria-labelledby="lesson-fonts-title">
-      <div><p className="lesson-kicker">FONT STRIP</p><h2 id="lesson-fonts-title">{arabic ? 'جرّبي هذه العائلات' : 'Try these families'}</h2></div>
+      <div><p className="lesson-kicker">{arabic ? 'خطوط للتجربة' : 'FONT STRIP'}</p><h2 id="lesson-fonts-title">{arabic ? 'جرّبي هذه العائلات' : 'Try these families'}</h2></div>
       <div className="lesson-fonts">{fontStrip.map((font) => <a key={font} href={fontLinks[font]} target="_blank" rel="noopener noreferrer" dir={font.includes('Arabic') || ['Amiri', 'Noto Kufi Arabic', 'Noto Naskh Arabic'].includes(font) ? 'rtl' : 'ltr'}>{font}<span>↗</span></a>)}</div>
     </section>
     <section className="lesson-brief" aria-labelledby="lesson-brief-title">
       <div><p className="lesson-kicker">{arabic ? 'تطبيق عملي' : 'HANDS-ON BRIEF'}</p><h2 id="lesson-brief-title">{mode === 'mix' ? 'One sign, two readings | لوحة واحدة بقراءتين' : mode === 'en' ? 'Poster at two sizes' : 'كيف تتغيّر الميم؟'}</h2></div>
       <ol>{briefCopy[mode].map((line) => <li key={line}>{line}</li>)}</ol>
-      <button type="button" onClick={() => open(briefs[mode])}>{arabic ? 'ابدئي التمرين' : 'Open the exercise'}</button>
+      <button type="button" data-launch={`brief-${mode}`} onClick={(event) => { event.currentTarget.focus(); open(briefs[mode]); }}>{arabic ? 'ابدئي التمرين' : 'Open the exercise'}</button>
     </section>
   </section>;
 }

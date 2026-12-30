@@ -65,7 +65,7 @@
 .mix-sign-controls label { display: grid; gap: .3rem; font-size: .68rem; }
 .mix-sign-study .lesson-actions { margin: .7rem 0; }
 .lesson-narrow-tests { width: min(100%, 300px); border: 1px solid var(--rule); padding: .65rem; font-size: .8rem; line-height: 1.8; }
-.lesson-narrow-tests > div { display: grid; }
+.lesson-narrow-tests > div { display: block; unicode-bidi: plaintext; white-space: nowrap; }
 .lesson-wrap-test { overflow-wrap: anywhere; }
 .lesson-narrow-tests small { display: block; opacity: .7; font-size: .65rem; line-height: 1.45; }
 .lesson-contexts { line-height: 1.8; }
