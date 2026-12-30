@@ -9,6 +9,7 @@ export type RoutePath = '/en' | '/ar' | '/mix' | '/lab';
 interface NavState {
   scrollY?: number;
   selectedLesson?: string;
+  activeTriggerKey?: string;
   returnRoute?: RoutePath;
 }
 
@@ -55,11 +56,10 @@ export function App() {
       if (typeof state.scrollY === 'number') {
         window.scrollTo({ top: state.scrollY, behavior: 'auto' });
       }
-      if (state.selectedLesson) {
-        const card = document.querySelector<HTMLElement>(`[data-lesson="${CSS.escape(state.selectedLesson)}"]`);
-        const trigger = card?.querySelector<HTMLElement>('button, a');
+      if (state.activeTriggerKey) {
+        const trigger = document.querySelector<HTMLElement>(`[data-launch="${CSS.escape(state.activeTriggerKey)}"]`);
         if (trigger) {
-          card?.scrollIntoView({ block: 'nearest' });
+          trigger.scrollIntoView({ block: 'nearest' });
           trigger.focus({ preventScroll: true });
         }
       }
@@ -112,15 +112,17 @@ export function App() {
   const openPreset = useCallback((preset: Preset) => {
     const lessonId = preset.doc.lesson || '';
     const currentState = readHistoryState();
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('[data-launch]') : null;
+    const activeTriggerKey = active?.dataset.launch ?? currentState.activeTriggerKey;
     window.history.replaceState(
-      { ...currentState, scrollY: window.scrollY, selectedLesson: lessonId },
+      { ...currentState, scrollY: window.scrollY, selectedLesson: lessonId, activeTriggerKey },
       '',
       window.location.pathname,
     );
 
     const nextReturn = route !== '/lab' ? route : null;
     window.history.pushState(
-      { scrollY: 0, selectedLesson: lessonId, returnRoute: nextReturn ?? undefined },
+      { scrollY: 0, selectedLesson: lessonId, activeTriggerKey, returnRoute: nextReturn ?? undefined },
       '',
       '/lab',
     );
