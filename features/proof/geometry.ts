@@ -120,6 +120,23 @@ export function transformOutline(path: string, origin: Point, fx: Fx, d: Doc, to
   return contoursToPath(contours);
 }
 
+/** Project a horizontal run guide through the same coordinate mapping as its outlines. */
+function transformRunLine(fx: Fx, d: Doc, totalWidth: number, y: number, opts: GeometryOptions, samples = 1): string {
+  const full = { scaleX: 1, width: 480, height: 360, centerX: 240, centerY: 180, ...opts };
+  const points = Array.from({ length: Math.max(1, samples) + 1 }, (_, i) => {
+    const x = totalWidth * i / Math.max(1, samples);
+    if (fx === 'diagonal' || fx === 'vertical') {
+      const angle = (d.p.angle || 0) * Math.PI / 180 + (fx === 'vertical' ? Math.PI / 2 : 0);
+      const dx = x - totalWidth / 2;
+      return { x: full.centerX + dx * Math.cos(angle) - y * Math.sin(angle), y: full.centerY + dx * Math.sin(angle) + y * Math.cos(angle) };
+    }
+    if (fx === 'extrusion' || fx === 'overlap' || fx === 'straight')
+      return { x: full.centerX + x - totalWidth / 2, y: full.centerY + y };
+    return baselinePoint(x, y, fx, d, full, totalWidth).p;
+  });
+  return points.map((p, i) => `${i ? 'L' : 'M'}${fmt(p.x)},${fmt(p.y)}`).join('');
+}
+
 export function cylinderVisible(x: number, width: number, d: Doc): boolean {
   const r = Math.max(30, Math.abs(d.p.cylinderRadius || 110));
   return Math.cos((x - width / 2) / r + (d.p.cylinderRotation || 0) * Math.PI / 180) >= 0;
@@ -142,7 +159,9 @@ export function outlinePlacement(shape: Shape, run: Run, d: Doc, script: 'en' | 
   // The shaper already accounts for tracking and pair spacing.
   const scaleX = clamp(run.width / 100, 0.35, 2.5);
   const width = Math.max(1, shape.width * scaleX);
-  return { width, paths: shape.glyphs.map(g => {
+  const pathSamples = clamp(Math.ceil(width / 4), 16, 512);
+  return { width, baselineD: transformRunLine(d.fx, d, width, run.baseline, { ...opts, scaleX }, pathSamples),
+    pathD: transformRunLine(d.fx, d, width, run.baseline, { ...opts, scaleX }, pathSamples), paths: shape.glyphs.map(g => {
     const x = g.x * scaleX;
     return { ...g, x, advance: g.advance * scaleX,
       d: transformOutline(g.path, { x, y: g.y + run.baseline }, d.fx, d, width, { ...opts, scaleX }),

@@ -23,9 +23,35 @@ describe('continuous outline geometry', () => {
       expect(ascender.y).toBeLessThan(base.y);
     }
     expect(upper).toContain('M'); expect(lower).toContain('M');
-    // At the center of each arc, the local tangent is horizontal and the glyph baseline remains upright.
-    expect(Math.abs(d.p.start!)).toBe(90);
-    expect(Math.abs(90 - 90)).toBe(0);
+    // At the center, each arc stays at its requested radius in the square coordinate system.
+    const upperCenter = transformOutline('M0 0L1 0Z', { x: 50, y: 0 }, 'seal',
+      { ...d, p: { ...d.p, start: -90, bend: 1 } }, 100);
+    const lowerCenter = transformOutline('M0 0L1 0Z', { x: 50, y: 0 }, 'seal',
+      { ...d, p: { ...d.p, topRadius: 75, start: 90, bend: -1 } }, 100);
+    const point = (path: string) => flattenPath(path)[0][0];
+    expect(Math.hypot(point(upperCenter).x - 240, point(upperCenter).y - 180)).toBeCloseTo(55, 2);
+    expect(Math.hypot(point(lowerCenter).x - 240, point(lowerCenter).y - 180)).toBeCloseTo(75, 2);
+  });
+
+  it('projects baseline and sampled path with run baseline, row offsets and curve parameters', () => {
+    const d = seed('en').a; d.fx = 'wave'; d.p.amplitude = 24; d.p.wavelength = 90;
+    const run = { ...d.en, baseline: 13, width: 120 };
+    const shape: Shape = { width: 80, tags: [], warnings: [], glyphs: [] };
+    const a = outlinePlacement(shape, run, d, 'en', { centerX: 210, centerY: 165 });
+    const b = outlinePlacement(shape, { ...run, baseline: 23 }, { ...d, p: { ...d.p, amplitude: 38 } }, 'en', { centerX: 210, centerY: 165 });
+    expect(a.baselineD).not.toBe(b.baselineD);
+    expect(a.pathD).not.toBe(b.pathD);
+    const first = flattenPath(`${a.baselineD}Z`)[0][0];
+    expect(first.x).toBeCloseTo(150, 3);
+    expect(first.y).not.toBe(165);
+  });
+
+  it('keeps straight projected path endpoints exact and centered', () => {
+    const d = seed('en').a; d.fx = 'straight';
+    const place = outlinePlacement({ width: 80, tags: [], warnings: [], glyphs: [] }, { ...d.en, width: 125, baseline: 8 }, d, 'en', { centerX: 200, centerY: 170 });
+    const points = flattenPath(`${place.pathD}Z`)[0];
+    expect(points[0]).toEqual({ x: 140, y: 178 });
+    expect(points.at(-2)).toEqual({ x: 260, y: 178 });
   });
 
   it('keeps glyph advances and shape width fixed while changing a projection', () => {
