@@ -3,10 +3,10 @@ import { lessons } from '../features/lessons/data';
 
 test('all four routes load directly, refresh, and keep page identity', async ({ page }) => {
   for (const [path, title] of [
-    ['/en', 'English Resources'],
+    ['/en', 'English resources'],
     ['/ar', 'مراجع الحروف العربية'],
     ['/mix', 'English + العربية'],
-    ['/lab', 'Practice Space'],
+    ['/lab', 'Split'],
   ]) {
     await page.goto(path);
     await expect(page.locator('.nav a[aria-current="page"]')).toHaveAttribute('href', path);
@@ -28,7 +28,7 @@ test('root redirects to lab and browser back/forward follows real routes', async
   await expect(page).toHaveURL(/\/en$/);
 });
 
-test('each of the 24 lesson actions uses its real destination and correct preset', async ({ page, context }) => {
+test('each of the 24 lesson actions uses its real destination and correct preset', async ({ page, context, isMobile }) => {
   for (const mode of ['en', 'ar', 'mix'] as const) {
     await page.goto(`/${mode}`);
     const modeLessons = lessons.filter((lesson) => lesson.mode === mode);
@@ -47,7 +47,9 @@ test('each of the 24 lesson actions uses its real destination and correct preset
       await expect(page).toHaveURL(/\/lab$/);
       await expect(page.locator('.studio')).toBeVisible();
       await expect(page.locator('.app-shell')).toHaveAttribute('data-selected-lesson', lesson.id);
-      await expect(page.locator('#ctl-text, #ctl-text-en, #ctl-text-ar').first()).toBeVisible();
+      if (!isMobile) {
+        await expect(page.locator(`#ctl-${lesson.preset.focus}, #ctl-text, #ctl-text-en, #ctl-text-ar`).first()).toBeVisible();
+      }
       await page.goBack();
       await expect(page).toHaveURL(new RegExp(`/${mode}$`));
       await expect(page.locator(`[data-lesson="${lesson.id}"]`)).toBeVisible();
@@ -59,9 +61,9 @@ test('resource pages keep their distinct scripts and mixed direction examples', 
   await page.goto('/en');
   await expect(page.locator('.lesson-study')).toContainText('WAVE');
   await page.goto('/ar');
-  await expect(page.locator('.lesson-contexts')).toContainText('مِلْح');
+  await expect(page.locator('.lesson-contexts svg[aria-label*="مِلْح"]')).toBeVisible();
   await expect(page.locator('.lesson-book')).toHaveAttribute('dir', 'rtl');
   await page.goto('/mix');
   await expect(page.locator('.mix-sign-study')).toContainText('B-12');
-  await expect(page.locator('.mix-sign-study bdi[dir="ltr"]')).toContainText('B-12');
+  await expect(page.locator('.mix-sign-study bdi[dir="ltr"]').first()).toContainText('B-12');
 });

@@ -1,17 +1,26 @@
 import { expect, test } from '@playwright/test';
 
-test('Arabic shaping context, mixed direction controls, keyboard and reduced motion', async ({ page }) => {
+test('Arabic shaping context, mixed direction controls, keyboard and reduced motion', async ({ page, isMobile }) => {
   await page.goto('/lab');
   await page.getByRole('button', { name: 'العربية', exact: true }).click();
   await expect(page.locator('#page')).toHaveAttribute('lang', 'ar');
   await expect(page.locator('#page')).toHaveAttribute('dir', 'rtl');
   await expect(page.locator('.proof-card svg[data-ready="true"]')).toHaveCount(2, { timeout: 15_000 });
-  await page.getByRole('button', { name: 'المعالجات' }).click();
-  await page.locator('[data-fx="arc"]').click();
+  if (isMobile) {
+    await page.getByRole('button', { name: /Controls|أدوات التحرير/ }).click();
+  }
+  await page.getByRole('tab', { name: 'المعالجات' }).click();
+  await page.locator('aside.rail button[data-fx="arc"]').click();
   await expect(page.locator('#proof-b svg')).toHaveAttribute('data-ready', 'true');
+  if (isMobile) {
+    await page.keyboard.press('Escape');
+  }
 
   await page.getByRole('button', { name: /ثنائي اللغة|Mixed/ }).click();
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  if (isMobile) {
+    await page.getByRole('button', { name: /Controls|أدوات التحرير/ }).click();
+  }
+  await page.getByRole('tab', { name: /Edit|تحرير/ }).click();
   await expect(page.locator('#ctl-text-en')).toBeVisible();
   await expect(page.locator('#ctl-text-ar')).toBeVisible();
   const inline = page.locator('#ctl-inline-input');
@@ -23,15 +32,14 @@ test('Arabic shaping context, mixed direction controls, keyboard and reduced mot
   await page.keyboard.press('Tab');
   await expect(page.locator(':focus')).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.getByRole('button', { name: 'Treatments' }).click().catch(() => undefined);
-  const motion = page.locator('[data-fx="motion"]');
-  if (await motion.count()) {
-    await motion.click();
-    await expect(page.getByText(/Reduced motion is enabled/)).toBeVisible();
-  }
+  await page.getByRole('tab', { name: /Treatments|المعالجات/ }).click();
+  const motion = page.locator('aside.rail button[data-fx="motion"]');
+  await motion.click();
+  await expect(page.getByText(/Reduced motion is enabled|تم تفعيل تقليل الحركة/)).toBeVisible();
 });
 
-test('mobile drawer opens, closes with Escape, and returns focus', async ({ page }) => {
+test('mobile drawer opens, closes with Escape, and returns focus', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Mobile drawer only renders at <=960px');
   await page.goto('/lab');
   const open = page.getByRole('button', { name: /Controls|أدوات التحرير/ });
   await open.click();
