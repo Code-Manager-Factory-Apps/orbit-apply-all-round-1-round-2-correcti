@@ -1276,7 +1276,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
         ) : null}
 
         {d.fx === 'seal' ? (
-          <>
+          <div data-blind-hide="true" className="seal-radius-controls">
             <NumControl
               id="ctl-topRadius"
               label={t.topRadius}
@@ -1301,7 +1301,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               onChange={(bottomRadius) => patchP({ bottomRadius })}
               onReset={() => patchP({ bottomRadius: defaults.bottomRadius })}
             />
-          </>
+          </div>
         ) : null}
 
         {d.fx === 'wave' ? (

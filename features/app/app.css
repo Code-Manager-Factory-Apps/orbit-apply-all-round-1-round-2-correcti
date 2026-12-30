@@ -141,6 +141,23 @@
   gap: .5rem;
 }
 
+.studio-active-script {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: .82rem;
+}
+
+.studio-active-script select {
+  min-height: 34px;
+  padding-inline: .35rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+}
+
 .studio-seg {
   display: inline-flex;
   border: 1px solid var(--rule);
@@ -552,7 +569,10 @@ details.stage-tools[open] > summary {
   gap: .6rem;
 }
 
-.studio-workspace[data-blind="true"] [data-blind-hide="true"] {
+.seal-radius-controls { display: contents; }
+
+.stage-radius[hidden],
+.studio[data-blind="true"] [data-blind-hide="true"] {
   display: none;
 }
 
@@ -849,12 +869,35 @@ details.stage-tools[open] > summary {
   .studio-workspace[data-inspector-collapsed="true"] {
     display: flex;
     flex-direction: column;
-    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .app-shell:has(.studio) {
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  .page-main:has(.studio), .studio { min-height: 0; }
+  .studio-toolbar, .mobile-dock { flex: none; }
+  .studio:has(.is-open) .studio-toolbar { display: none; }
+  .stage-controls { display: contents; }
+  details.stage-tools { order: 1; align-self: flex-start; }
+  .seal-exercise, .small-preview-strip { order: 2; }
+  .stage-comparison .proof-svg {
+    min-height: 0;
+    max-height: 35dvh;
+  }
+
+  .studio-workspace:has(.is-open) .stage-comparison .proof-svg {
+    max-height: 26dvh;
   }
 
   .proof-stage {
     order: 1;
-    padding: .75rem .85rem;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    gap: .55rem;
+    padding: .55rem .85rem;
   }
 
   .proof-grid-stage.view-split,
@@ -870,7 +913,7 @@ details.stage-tools[open] > summary {
     order: 2;
     position: static;
     width: 100%;
-    max-height: 48dvh;
+    flex: 0 0 32dvh;
     border: 0;
     border-top: 1.5px solid var(--ink);
     background: var(--paper);
@@ -896,10 +939,7 @@ details.stage-tools[open] > summary {
     align-items: center;
     justify-content: center;
     gap: .65rem;
-    position: fixed;
-    inset-inline: 0;
-    bottom: 0;
-    z-index: 60;
+    position: relative;
     padding: .55rem .85rem calc(.55rem + env(safe-area-inset-bottom, 0px));
     background: var(--paper);
     border-top: 1px solid var(--rule);

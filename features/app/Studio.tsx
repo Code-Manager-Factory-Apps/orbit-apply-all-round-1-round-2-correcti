@@ -1,3 +1,4 @@
+import { clearElongationProvenance } from '../../shared/elongation';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   defaults,
@@ -61,7 +62,10 @@ const COPY = {
     mobileInspect: 'Glyphs & Fonts',
     closeDrawer: 'Close',
     viewLabel: 'Comparison view',
-    views: { single: 'Single', split: 'Split A / B', overlay: 'Overlay' },
+    radius: 'Radius',
+    radiusPrompt: 'Move B from 75 toward 55. Where do the marks or letters first become hard to distinguish?',
+    guidesTools: 'Guides & tools',
+    views: { compactSplit: 'Split', single: 'Single', split: 'Split A / B', overlay: 'Overlay' },
     zoomLabel: 'Zoom',
     zoomReset: 'Fit 100%',
     guidesLabel: 'Guides',
@@ -138,7 +142,10 @@ const COPY = {
     mobileInspect: 'المحارف والخطوط',
     closeDrawer: 'إغلاق',
     viewLabel: 'عرض المقارنة',
-    views: { single: 'مفرد', split: 'مقسوم أ / ب', overlay: 'تراكب' },
+    radius: 'نصف القطر',
+    radiusPrompt: 'حرّك ب من ٧٥ نحو ٥٥. عند أيّ نقطة يصبح تمييز الحركات أو الحروف صعبًا؟',
+    guidesTools: 'الأدلّة والأدوات',
+    views: { compactSplit: 'مقسوم', single: 'مفرد', split: 'مقسوم أ / ب', overlay: 'تراكب' },
     zoomLabel: 'التكبير',
     zoomReset: 'ملاءمة ١٠٠٪',
     guidesLabel: 'الأدلة',
@@ -208,12 +215,6 @@ function formatLinkLabel(key: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function stripGuidesForExport(svg: SVGSVGElement): SVGSVGElement {
-  const clone = svg.cloneNode(true) as SVGSVGElement;
-  clone.querySelectorAll('.proof-grid, .proof-guide, .proof-bounds, .proof-joins').forEach((el) => el.remove());
-  return clone;
-}
-
 export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onBackToResource }: StudioProps) {
   const [mode, setMode] = useState<Mode>(() => preset?.doc.mode ?? 'mix');
   const { pair, edit, load, act, critique, canUndo, canRedo } = useProject(mode);
@@ -224,7 +225,17 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
 
-  const [view, setView] = useState<ViewMode>(() => typeof window !== 'undefined' && window.innerWidth <= 960 ? 'single' : 'split');
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 960);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 960px)');
+    const update = () => {
+      setCompact(media.matches);
+      if (!media.matches) setDrawer('none');
+    };
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const [view, setView] = useState<ViewMode>(() => compact ? 'single' : 'split');
   const [side, setSide] = useState<'a' | 'b'>('b');
   const [zoom, setZoom] = useState<number>(1);
   const [guides, setGuides] = useState<string[]>([]);
@@ -443,6 +454,10 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
   const openDrawer = (next: DrawerState, trigger: HTMLElement | null) => {
     drawerTriggerRef.current = trigger;
     setDrawer(next);
+    requestAnimationFrame(() => {
+      const stage = document.querySelector('.proof-stage');
+      if (stage) stage.scrollTop = 0;
+    });
     // The trigger owns focus until the drawer is mounted; preset focus is routed separately.
   };
 
@@ -461,7 +476,10 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
     const nextPos = safeStart + snippet.length;
     caretRef.current[activeScript] = { start: nextPos, end: nextPos };
 
-    edit({ [activeScript]: { ...pair.b[activeScript], text: nextText } });
+    edit({
+      [activeScript]: { ...pair.b[activeScript], text: nextText },
+      ...(activeScript === 'ar' ? { p: clearElongationProvenance(pair.b.p) } : {}),
+    });
 
     requestAnimationFrame(() => {
       const fieldId = mode === 'mix' ? (activeScript === 'ar' ? 'ctl-text-ar' : 'ctl-text-en') : 'ctl-text';
@@ -494,8 +512,8 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
                   {formatLinkLabel(key)}
                 </a>
                 {st && (
-                  <span className={`studio-source-status ${ok ? 'is-ok' : 'is-down'}`} title={st.note}>
-                    {ok ? `${t.statusOk} (${st.status})` : `${t.statusDown}${st.status ? ` (${st.status})` : ''}`} · {st.date}
+                  <span className={`studio-source-status ${ok ? 'is-ok' : 'is-down'}`}>
+                    {ok ? t.statusOk : t.statusDown}
                   </span>
                 )}
               </li>
@@ -575,8 +593,7 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
         const svgA = document.querySelector<SVGSVGElement>('#proof-a svg');
         const svgB = document.querySelector<SVGSVGElement>('#proof-b svg');
         const svgs = [svgA, svgB]
-          .filter((el): el is SVGSVGElement => !!el)
-          .map(stripGuidesForExport);
+          .filter((el): el is SVGSVGElement => !!el);
         await download('png', pair, svgs);
       } else {
         await download(kind, pair);
@@ -631,7 +648,7 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
   const activeBriefLines = briefCopy[mode] ?? [];
 
   return (
-    <div className="studio" data-mode={mode} data-view={view} data-inspector-collapsed={inspectorCollapsed ? 'true' : 'false'}>
+    <div className="studio" data-blind={blindSeal && isSeal} data-mode={mode} data-view={view} data-inspector-collapsed={inspectorCollapsed ? 'true' : 'false'}>
       {/* Top Studio Bar */}
       <div className="studio-toolbar">
         <div className="studio-toolbar-group">
@@ -655,11 +672,11 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
             ))}
           </div>
 
-          <label className="studio-active-script">{t.scriptLabel}
+          {mode === 'mix' && <label className="studio-active-script">{t.scriptLabel}
             <select aria-label={t.scriptLabel} value={script} onChange={(e) => setScript(e.target.value as 'en' | 'ar')}>
               <option value="en">{t.scripts.en}</option><option value="ar">{t.scripts.ar}</option>
             </select>
-          </label>
+          </label>}
 
           <button
             type="button"
@@ -680,9 +697,16 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
 
         <div className="studio-toolbar-group">
           <div className="studio-seg" role="group" aria-label={t.viewLabel} data-blind-hide={isSeal ? 'true' : undefined}>
-            <button type="button" className={`studio-seg-btn ${view === 'single' && side === 'b' ? 'active' : ''}`} aria-pressed={view === 'single' && side === 'b'} onClick={() => { setView('single'); setSide('b'); }}>B</button>
-            <button type="button" className={`studio-seg-btn ${view === 'single' && side === 'a' ? 'active' : ''}`} aria-pressed={view === 'single' && side === 'a'} onClick={() => { setView('single'); setSide('a'); }}>A</button>
-            <button type="button" className={`studio-seg-btn ${view === 'split' ? 'active' : ''}`} aria-pressed={view === 'split'} onClick={() => setView('split')}>Split</button>
+            {compact ? (['b', 'a'] as const).map(key => (
+              <button key={key} type="button" className={`studio-seg-btn ${view === 'single' && side === key ? 'active' : ''}`}
+                aria-pressed={view === 'single' && side === key} onClick={() => { setView('single'); setSide(key); }}>
+                {isAr ? (key === 'b' ? 'ب' : 'أ') : key.toUpperCase()}
+              </button>
+            )) : (
+              <button type="button" className={`studio-seg-btn ${view === 'single' ? 'active' : ''}`}
+                aria-pressed={view === 'single'} onClick={() => { setView('single'); setSide('b'); }}>{t.views.single}</button>
+            )}
+            <button type="button" className={`studio-seg-btn ${view === 'split' ? 'active' : ''}`} aria-pressed={view === 'split'} onClick={() => setView('split')}>{compact ? t.views.compactSplit : t.views.split}</button>
             <button type="button" className={`studio-seg-btn ${view === 'overlay' ? 'active' : ''}`} aria-pressed={view === 'overlay'} onClick={() => setView('overlay')}>{t.views.overlay}</button>
           </div>
 
@@ -755,7 +779,7 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
       )}
 
       {/* Main 3-Column Studio Grid */}
-    <div className="studio-workspace" data-view={view} data-side={side} data-blind={blindSeal && isSeal ? 'true' : 'false'} data-inspector-collapsed={inspectorCollapsed ? 'true' : 'false'}>
+    <div className="studio-workspace" data-view={view} data-side={side} data-inspector-collapsed={inspectorCollapsed ? 'true' : 'false'}>
         {/* Mobile Drawer Backdrop */}
         {drawer !== 'none' && (
           <div className="drawer-backdrop" onClick={closeDrawer} aria-hidden="true" />
@@ -898,13 +922,13 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
         <section className="proof-stage" aria-label={t.viewLabel}>
           <div className="stage-controls">
             <div className="stage-radius" hidden={!isSeal} data-blind-hide="true">
-              <label className="stage-radius-label" htmlFor="seal-radius">Radius</label>
+              <label className="stage-radius-label" htmlFor="seal-radius">{t.radius}</label>
               <input id="seal-radius" type="range" min="40" max="90" step="1" value={Number(pair.b.p.radius ?? 75)} onChange={(e) => edit({ p: { ...pair.b.p, radius: Number(e.target.value), topRadius: Number(e.target.value), bottomRadius: Number(e.target.value) } })} />
               <output className="stage-radius-val" htmlFor="seal-radius">{pair.b.p.radius ?? 75}</output>
-              <p className="stage-radius-prompt">Move B from 75 toward 55. Where do the marks or letters first become hard to distinguish?</p>
+              <p className="stage-radius-prompt">{t.radiusPrompt}</p>
             </div>
             <details className="stage-tools" data-blind-hide={isSeal ? 'true' : undefined}>
-             <summary>Guides &amp; tools</summary>
+             <summary>{t.guidesTools}</summary>
              <div className="stage-tools-body">
             <div className="stage-guides" role="group" aria-label={t.guidesLabel}>
               {GUIDE_KEYS.map((g) => (
@@ -932,7 +956,7 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
           </div>
 
           {pair.failure && (
-            <div className="stage-failure-bar" role="status">
+            <div className="stage-failure-bar" data-blind-hide="true" role="status">
               <span>
                 {t.failureBadge}: {failureDetails.length ? failureDetails.join(' · ') : pair.failure.fx}
               </span>
@@ -1066,7 +1090,6 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
           type="button"
           className={`studio-btn ${drawer === 'inspector' ? 'active' : ''}`}
           onClick={(e) => {
-            setInspectorCollapsed(false);
             setInspectorCollapsed(false);
             openDrawer('inspector', e.currentTarget);
           }}

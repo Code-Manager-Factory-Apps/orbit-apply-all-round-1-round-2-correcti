@@ -44,6 +44,8 @@ function cleanSvg(source: SVGSVGElement): { markup: string; width: number; heigh
     if (!target || target.localName === 'style') return;
     const computed = getComputedStyle(element);
     for (const property of PAINT_PROPERTIES) {
+      // Overlay hides the paper on screen only. Keep the proof's own fill for export.
+      if (property === 'fill' && element.matches('.proof-paper[fill]')) continue;
       const value = computed.getPropertyValue(property);
       if (value) target.setAttribute(property, value);
     }
