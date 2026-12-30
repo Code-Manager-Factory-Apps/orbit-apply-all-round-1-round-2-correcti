@@ -252,6 +252,7 @@ export function Grid({ grid, snap, lang, onChange, onSnapChange }: GridProps) {
               aria-selected={filled}
               aria-label={`${col + 1},${row + 1}`}
               tabIndex={isFocus ? 0 : -1}
+              data-focus-target={isFocus ? 'true' : undefined}
               className={`kufi-cell ${filled ? 'is-filled' : ''}`}
               onPointerDown={(e) => handlePointerDown(col, row, e)}
               onPointerEnter={() => handlePointerEnter(col, row)}

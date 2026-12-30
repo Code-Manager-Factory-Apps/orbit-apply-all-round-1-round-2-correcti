@@ -6,6 +6,12 @@ import {
   type Fx,
   type Run,
 } from '../../shared/model';
+import {
+  clearElongationProvenance,
+  getElongationLevel,
+  resetArabicElongation,
+  setArabicElongation,
+} from '../../shared/elongation';
 import { families, shape, type Family } from '../../shared/fonts';
 import { Grid } from './Grid';
 import './edit.css';
@@ -13,6 +19,7 @@ import './edit.css';
 export type EditProps = Editor & {
   preview?: (d: Doc) => React.ReactNode;
   sources?: (group: 'arb' | 'inspect' | 'fonts') => React.ReactNode;
+  focusKey?: string;
 };
 
 const REQUIRED_ARABIC_FEATURES = [
@@ -49,35 +56,6 @@ const OPTIONAL_AR_FEATURES: { tag: string; en: string; ar: string }[] = [
   { tag: 'tnum', en: 'Tabular figures (tnum)', ar: 'أرقام جدولية (tnum)' },
   { tag: 'ss01', en: 'Stylistic set 1 (ss01)', ar: 'مجموعة أسلوبية ١ (ss01)' },
 ];
-
-const DUAL_JOINING_AR = new Set('بتثجحخسشصضطظعغفقكلمنهيئ'.split(''));
-const ARABIC_LETTER_RE = /[\u0621-\u064A\u0671-\u06D3]/;
-const ARABIC_MARK_RE = /[\u064B-\u065F\u0670]/;
-
-function stripTatweel(text: string): string {
-  return text.replace(/\u0640/g, '');
-}
-
-function applyArabicElongation(text: string, level: number): string {
-  const base = stripTatweel(text);
-  if (level <= 0) return base;
-  const chars = Array.from(base);
-  const joinIndices: number[] = [];
-
-  for (let i = 0; i < chars.length; i++) {
-    if (!DUAL_JOINING_AR.has(chars[i])) continue;
-    let j = i + 1;
-    while (j < chars.length && ARABIC_MARK_RE.test(chars[j])) j++;
-    if (j < chars.length && ARABIC_LETTER_RE.test(chars[j])) {
-      joinIndices.push(j - 1);
-    }
-  }
-
-  if (joinIndices.length === 0) return base;
-  const targetIdx = joinIndices[Math.floor(joinIndices.length / 2)];
-  const tatweel = '\u0640'.repeat(level);
-  return chars.map((ch, idx) => (idx === targetIdx ? ch + tatweel : ch)).join('');
-}
 
 function extractPairs(text: string): string[] {
   const chars = Array.from(text);
@@ -295,6 +273,7 @@ interface NumControlProps {
   defaultValue: number;
   unit?: string;
   resetLabel: string;
+  focusTarget?: boolean;
   onChange: (value: number) => void;
   onReset: () => void;
 }
@@ -309,6 +288,7 @@ function NumControl({
   defaultValue,
   unit,
   resetLabel,
+  focusTarget,
   onChange,
   onReset,
 }: NumControlProps) {
@@ -336,6 +316,7 @@ function NumControl({
           step={step}
           value={safeVal}
           aria-label={label}
+          data-focus-target={focusTarget ? 'true' : undefined}
           onChange={(e) => onChange(Number(e.target.value))}
         />
         <div className="ctl-num-wrap">
@@ -369,7 +350,7 @@ function defaultSizeFor(mode: Doc['mode'], script: 'en' | 'ar'): number {
   return script === 'ar' ? 62 : 76;
 }
 
-export function Edit({ d, set, script, setScript }: EditProps) {
+export function Edit({ d, set, script }: EditProps) {
   const uiLang: 'en' | 'ar' = d.mode === 'ar' ? 'ar' : 'en';
   const t = COPY[uiLang];
   const isRtl = uiLang === 'ar';
@@ -378,7 +359,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
   const run = d[activeScript];
 
   const [supportedTags, setSupportedTags] = useState<string[] | null>(null);
-  const [elongationLevel, setElongationLevel] = useState<number>(0);
+  const elongationLevel = getElongationLevel(d.ar.text, d.p);
 
   const enTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const arTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -389,6 +370,13 @@ export function Edit({ d, set, script, setScript }: EditProps) {
 
   const patchRun = (target: 'en' | 'ar', patch: Partial<Run>) => {
     set({ [target]: { ...d[target], ...patch } });
+  };
+
+  const patchArabicText = (nextText: string) => {
+    set({
+      ar: { ...d.ar, text: nextText },
+      p: clearElongationProvenance(d.p),
+    });
   };
 
   const syncSelection = (target: 'en' | 'ar', el: HTMLTextAreaElement) => {
@@ -406,7 +394,11 @@ export function Edit({ d, set, script, setScript }: EditProps) {
     const nextText = current.slice(0, safeStart) + snippet + current.slice(safeEnd);
     const nextCaret = safeStart + snippet.length;
     selectionRef.current[target] = { start: nextCaret, end: nextCaret };
-    patchRun(target, { text: nextText });
+    if (target === 'ar') {
+      patchArabicText(nextText);
+    } else {
+      patchRun(target, { text: nextText });
+    }
     requestAnimationFrame(() => {
       const el = target === 'en' ? enTextareaRef.current : arTextareaRef.current;
       if (el) {
@@ -440,13 +432,6 @@ export function Edit({ d, set, script, setScript }: EditProps) {
       cancelled = true;
     };
   }, [run.font, run.weight, activeScript]);
-
-  useEffect(() => {
-    if (activeScript === 'ar') {
-      const tatweelCount = (d.ar.text.match(/\u0640/g) || []).length;
-      setElongationLevel(Math.min(3, tatweelCount));
-    }
-  }, [activeScript, d.ar.text]);
 
   const weightRange = activeFamily?.axes?.wght ?? [100, 400, 900];
   const extraAxes = useMemo(() => {
@@ -483,34 +468,6 @@ export function Edit({ d, set, script, setScript }: EditProps) {
 
   return (
     <div className="edit-panel" lang={uiLang} dir={isRtl ? 'rtl' : 'ltr'}>
-      {d.mode === 'mix' ? (
-        <div className="ctl-block">
-          <div className="ctl-head">
-            <span className="ctl-label">{t.scriptTarget}</span>
-          </div>
-          <div className="ctl-seg" role="tablist" aria-label={t.scriptTarget}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeScript === 'en'}
-              className={activeScript === 'en' ? 'is-active' : ''}
-              onClick={() => setScript('en')}
-            >
-              {t.enLabel}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeScript === 'ar'}
-              className={activeScript === 'ar' ? 'is-active' : ''}
-              onClick={() => setScript('ar')}
-            >
-              {t.arLabel}
-            </button>
-          </div>
-        </div>
-      ) : null}
-
       {/* Text Inputs */}
       {d.mode === 'mix' ? (
         <>
@@ -530,6 +487,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
             <textarea
               ref={enTextareaRef}
               id="ctl-text-en"
+              data-focus-target="true"
               rows={2}
               lang="en"
               dir="ltr"
@@ -565,7 +523,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
               <button
                 type="button"
                 className="ctl-reset"
-                onClick={() => patchRun('ar', { text: 'مَوْجَة' })}
+                onClick={() => patchArabicText('مَوْجَة')}
               >
                 {t.reset}
               </button>
@@ -573,13 +531,14 @@ export function Edit({ d, set, script, setScript }: EditProps) {
             <textarea
               ref={arTextareaRef}
               id="ctl-text-ar"
+              data-focus-target="true"
               rows={2}
               lang="ar"
               dir="rtl"
               value={d.ar.text}
               onChange={(e) => {
                 syncSelection('ar', e.currentTarget);
-                patchRun('ar', { text: e.target.value });
+                patchArabicText(e.target.value);
               }}
               onSelect={(e) => syncSelection('ar', e.currentTarget)}
               onKeyUp={(e) => syncSelection('ar', e.currentTarget)}
@@ -617,6 +576,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
             </div>
             <textarea
               id="ctl-inline-input"
+              data-focus-target="true"
               rows={2}
               dir="auto"
               value={d.inline}
@@ -661,6 +621,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
                   key={lay}
                   type="button"
                   aria-pressed={d.layout === lay}
+                  data-focus-target={d.layout === lay ? 'true' : undefined}
                   className={d.layout === lay ? 'is-active' : ''}
                   onClick={() => set({ layout: lay })}
                 >
@@ -680,9 +641,9 @@ export function Edit({ d, set, script, setScript }: EditProps) {
               type="button"
               className="ctl-reset"
               onClick={() =>
-                patchRun(activeScript, {
-                  text: activeScript === 'ar' ? 'مَوْجَة' : 'WAVE',
-                })
+                activeScript === 'ar'
+                  ? patchArabicText('مَوْجَة')
+                  : patchRun('en', { text: 'WAVE' })
               }
             >
               {t.reset}
@@ -691,13 +652,18 @@ export function Edit({ d, set, script, setScript }: EditProps) {
           <textarea
             ref={activeScript === 'en' ? enTextareaRef : arTextareaRef}
             id="ctl-text"
+            data-focus-target="true"
             rows={3}
             lang={activeScript}
             dir={activeScript === 'ar' ? 'rtl' : 'ltr'}
             value={run.text}
             onChange={(e) => {
               syncSelection(activeScript, e.currentTarget);
-              patchRun(activeScript, { text: e.target.value });
+              if (activeScript === 'ar') {
+                patchArabicText(e.target.value);
+              } else {
+                patchRun('en', { text: e.target.value });
+              }
             }}
             onSelect={(e) => syncSelection(activeScript, e.currentTarget)}
             onKeyUp={(e) => syncSelection(activeScript, e.currentTarget)}
@@ -740,6 +706,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
         </div>
         <select
           id="ctl-font-select"
+          data-focus-target="true"
           value={run.font}
           onChange={(e) => patchRun(activeScript, { font: e.target.value })}
         >
@@ -770,6 +737,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
         unit="px"
         defaultValue={defaultSizeFor(d.mode, activeScript)}
         resetLabel={t.reset}
+        focusTarget
         onChange={(size) => patchRun(activeScript, { size })}
         onReset={() =>
           patchRun(activeScript, { size: defaultSizeFor(d.mode, activeScript) })
@@ -812,6 +780,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
         step={0.05}
         defaultValue={1.25}
         resetLabel={t.reset}
+        focusTarget
         onChange={(leading) => patchRun(activeScript, { leading })}
         onReset={() => patchRun(activeScript, { leading: 1.25 })}
       />
@@ -933,6 +902,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
             <button
               type="button"
               className="ctl-reset"
+              data-focus-target={pairs.length === 0 ? 'true' : undefined}
               onClick={() => patchRun('en', { pairs: {} })}
             >
               {t.reset}
@@ -957,7 +927,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
               </div>
             </div>
           ) : null}
-          {pairs.map((pairKey) => (
+          {pairs.map((pairKey, idx) => (
             <NumControl
               key={pairKey}
               label={pairKey}
@@ -968,6 +938,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
               unit="px"
               defaultValue={0}
               resetLabel={t.reset}
+              focusTarget={idx === 0}
               onChange={(val) =>
                 patchRun('en', { pairs: { ...d.en.pairs, [pairKey]: val } })
               }
@@ -990,8 +961,8 @@ export function Edit({ d, set, script, setScript }: EditProps) {
               type="button"
               className="ctl-reset"
               onClick={() => {
-                setElongationLevel(0);
-                patchRun('ar', { text: stripTatweel(d.ar.text) });
+                const next = resetArabicElongation(d.ar.text, d.p);
+                set({ ar: { ...d.ar, text: next.text }, p: next.p });
               }}
             >
               {t.restoreOriginal}
@@ -1006,14 +977,14 @@ export function Edit({ d, set, script, setScript }: EditProps) {
             step={1}
             defaultValue={0}
             resetLabel={t.reset}
+            focusTarget
             onChange={(level) => {
-              const clamped = Math.max(0, Math.min(3, Math.round(level)));
-              setElongationLevel(clamped);
-              patchRun('ar', { text: applyArabicElongation(d.ar.text, clamped) });
+              const next = setArabicElongation(d.ar.text, d.p, level);
+              set({ ar: { ...d.ar, text: next.text }, p: next.p });
             }}
             onReset={() => {
-              setElongationLevel(0);
-              patchRun('ar', { text: stripTatweel(d.ar.text) });
+              const next = resetArabicElongation(d.ar.text, d.p);
+              set({ ar: { ...d.ar, text: next.text }, p: next.p });
             }}
           />
         </div>
@@ -1064,6 +1035,7 @@ export function Edit({ d, set, script, setScript }: EditProps) {
           <button
             type="button"
             className="ctl-reset"
+            data-focus-target={visibleOptionalFeatures.length === 0 ? 'true' : undefined}
             onClick={() => patchRun(activeScript, { features: {} })}
           >
             {t.reset}
@@ -1090,13 +1062,14 @@ export function Edit({ d, set, script, setScript }: EditProps) {
           <p className="ctl-note">{t.noOptionalFeatures}</p>
         ) : (
           <div className="ctl-feature-group">
-            {visibleOptionalFeatures.map((feat) => {
+            {visibleOptionalFeatures.map((feat, idx) => {
               const checked = (run.features[feat.tag] ?? 0) > 0;
               return (
                 <label key={feat.tag} className="ctl-check">
                   <input
                     type="checkbox"
                     checked={checked}
+                    data-focus-target={idx === 0 ? 'true' : undefined}
                     onChange={(e) => {
                       const nextFeatures = { ...run.features };
                       if (e.target.checked) nextFeatures[feat.tag] = 1;
@@ -1141,9 +1114,6 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
   const uiLang: 'en' | 'ar' = d.mode === 'ar' ? 'ar' : 'en';
   const t = COPY[uiLang];
   const isRtl = uiLang === 'ar';
-  const [linkedRadii, setLinkedRadii] = useState<boolean>(
-    () => (d.p.topRadius ?? defaults.topRadius) === (d.p.bottomRadius ?? defaults.bottomRadius),
-  );
 
   const patchP = (patch: Record<string, number>) => {
     set({ p: { ...d.p, ...patch } });
@@ -1273,6 +1243,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               step={1}
               defaultValue={defaults.radius}
               resetLabel={t.reset}
+              focusTarget
               onChange={(radius) => patchP({ radius })}
               onReset={() => patchP({ radius: defaults.radius })}
             />
@@ -1306,45 +1277,6 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
 
         {d.fx === 'seal' ? (
           <>
-            <label className="ctl-check">
-              <input
-                type="checkbox"
-                checked={linkedRadii}
-                onChange={(e) => {
-                  const nextLinked = e.target.checked;
-                  setLinkedRadii(nextLinked);
-                  if (nextLinked) {
-                    const r = param('radius');
-                    patchP({ radius: r, topRadius: r, bottomRadius: r });
-                  }
-                }}
-              />
-              <span>{t.linkRadii}</span>
-            </label>
-            <NumControl
-              id="ctl-radius"
-              label={t.radius}
-              value={param('radius')}
-              min={35}
-              max={200}
-              step={1}
-              defaultValue={defaults.radius}
-              resetLabel={t.reset}
-              onChange={(radius) =>
-                linkedRadii
-                  ? patchP({ radius, topRadius: radius, bottomRadius: radius })
-                  : patchP({ radius })
-              }
-              onReset={() =>
-                linkedRadii
-                  ? patchP({
-                      radius: defaults.radius,
-                      topRadius: defaults.radius,
-                      bottomRadius: defaults.radius,
-                    })
-                  : patchP({ radius: defaults.radius })
-              }
-            />
             <NumControl
               id="ctl-topRadius"
               label={t.topRadius}
@@ -1354,11 +1286,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               step={1}
               defaultValue={defaults.topRadius}
               resetLabel={t.reset}
-              onChange={(topRadius) =>
-                linkedRadii
-                  ? patchP({ radius: topRadius, topRadius, bottomRadius: topRadius })
-                  : patchP({ topRadius })
-              }
+              onChange={(topRadius) => patchP({ topRadius })}
               onReset={() => patchP({ topRadius: defaults.topRadius })}
             />
             <NumControl
@@ -1370,11 +1298,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               step={1}
               defaultValue={defaults.bottomRadius}
               resetLabel={t.reset}
-              onChange={(bottomRadius) =>
-                linkedRadii
-                  ? patchP({ radius: bottomRadius, topRadius: bottomRadius, bottomRadius })
-                  : patchP({ bottomRadius })
-              }
+              onChange={(bottomRadius) => patchP({ bottomRadius })}
               onReset={() => patchP({ bottomRadius: defaults.bottomRadius })}
             />
           </>
@@ -1391,6 +1315,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               step={1}
               defaultValue={defaults.amplitude}
               resetLabel={t.reset}
+              focusTarget
               onChange={(amplitude) => patchP({ amplitude })}
               onReset={() => patchP({ amplitude: defaults.amplitude })}
             />
@@ -1449,6 +1374,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               step={1}
               defaultValue={defaults.amplitude}
               resetLabel={t.reset}
+              focusTarget
               onChange={(amplitude) => patchP({ amplitude })}
               onReset={() => patchP({ amplitude: defaults.amplitude })}
             />
@@ -1509,6 +1435,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               step={1}
               defaultValue={defaults.cylinderRadius}
               resetLabel={t.reset}
+              focusTarget
               onChange={(cylinderRadius) => patchP({ cylinderRadius })}
               onReset={() => patchP({ cylinderRadius: defaults.cylinderRadius })}
             />
@@ -1701,6 +1628,7 @@ export function Effects({ d, set, clock, tick, preview }: EditProps) {
               step={1}
               defaultValue={defaults.amplitude}
               resetLabel={t.reset}
+              focusTarget
               onChange={(amplitude) => patchP({ amplitude })}
               onReset={() => patchP({ amplitude: defaults.amplitude })}
             />
