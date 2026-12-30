@@ -185,3 +185,39 @@ test('addLocal stores private font in memory only and shapes with stable ref', a
   assert.equal(shaped.glyphs.length, 4);
   assert.equal(shaped.warnings.length, 0);
 });
+
+test('Mixed script runs keep Arabic joined and isolated LTR code ordered left-to-right', async () => {
+  const pureArabic = await shape(makeRun({ text: 'البوابة', font: 'IBM Plex Sans Arabic', size: 48 }), 'ar');
+  const text = 'أين البوابة (\u2066B-12\u2069)؟';
+  const mixed = await shape(
+    makeRun({ text, font: 'IBM Plex Sans Arabic', size: 48 }),
+    'ar',
+  );
+  assert.equal(mixed.warnings.length, 0, `Unexpected warnings: ${mixed.warnings.join('; ')}`);
+  assert.ok(mixed.glyphs.length >= 10);
+
+  // Isolated LTR segment "B-12" must be laid out left-to-right (increasing clusters and x positions)
+  const ltrStart = text.indexOf('B-12');
+  const codeGlyphs = mixed.glyphs.filter((g) => g.cluster >= ltrStart && g.cluster < ltrStart + 4);
+  assert.equal(codeGlyphs.length, 4);
+  for (let i = 1; i < codeGlyphs.length; i++) {
+    assert.ok(codeGlyphs[i].cluster > codeGlyphs[i - 1].cluster, 'B-12 clusters must be LTR');
+    assert.ok(codeGlyphs[i].x > codeGlyphs[i - 1].x, 'B-12 x positions must be LTR');
+  }
+
+  // Arabic word "البوابة" in mixed run must keep the exact same joined glyph IDs as pure Arabic
+  const wordStart = 'أين البوابة (\u2066B-12\u2069)؟'.indexOf('البوابة');
+  const mixedWordIds = mixed.glyphs
+    .filter((g) => g.cluster >= wordStart && g.cluster < wordStart + 'البوابة'.length)
+    .map((g) => g.id);
+  assert.deepEqual(
+    mixedWordIds,
+    pureArabic.glyphs.map((g) => g.id),
+    'Arabic joining in mixed run must match pure Arabic shaping',
+  );
+
+  // Gate destination with right-pointing arrow shapes without .notdef in Inter
+  const dest = await shape(makeRun({ text: 'B-12 →', font: 'Inter', size: 24 }), 'en');
+  assert.equal(dest.warnings.length, 0);
+  assert.ok(dest.glyphs.every((g) => g.id !== 0), 'Destination arrow must be supported');
+});
