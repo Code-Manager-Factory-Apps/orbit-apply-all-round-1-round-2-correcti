@@ -266,6 +266,82 @@ export async function addLocal(file: File, script: 'en' | 'ar' = 'en'): Promise<
   return stableRef;
 }
 
+type TextSegment = {
+  text: string;
+  start: number;
+  dir: 'ltr' | 'rtl';
+  script: 'Latn' | 'Arab';
+  lang: 'en' | 'ar';
+};
+
+const ARABIC_RUN_RE =
+  /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+)*/g;
+const LTR_EMBED_RE =
+  /\u2066([^\u2069]*)\u2069|[A-Za-z0-9]+(?:[\s\-–—./:+]+[A-Za-z0-9]+)*/g;
+const BIDI_ISOLATE_RE = /[\u2066-\u2069]/g;
+
+function pushStrippedSegment(
+  out: TextSegment[],
+  raw: string,
+  baseStart: number,
+  dir: 'ltr' | 'rtl',
+  script: 'Latn' | 'Arab',
+  lang: 'en' | 'ar',
+): void {
+  if (!raw) return;
+  const cleaned = raw.replace(BIDI_ISOLATE_RE, '');
+  if (!cleaned) return;
+  const leadingIso = raw.match(/^[\u2066-\u2069]+/);
+  const offset = leadingIso ? leadingIso[0].length : 0;
+  out.push({ text: cleaned, start: baseStart + offset, dir, script, lang });
+}
+
+function segmentRun(text: string, baseScript: 'en' | 'ar'): TextSegment[] {
+  if (baseScript === 'ar') {
+    if (!/[A-Za-z0-9]/.test(text) && !BIDI_ISOLATE_RE.test(text)) {
+      return [{ text, start: 0, dir: 'rtl', script: 'Arab', lang: 'ar' }];
+    }
+    BIDI_ISOLATE_RE.lastIndex = 0;
+    const logical: TextSegment[] = [];
+    let cursor = 0;
+    for (const match of text.matchAll(LTR_EMBED_RE)) {
+      const idx = match.index ?? 0;
+      if (idx > cursor) {
+        pushStrippedSegment(logical, text.slice(cursor, idx), cursor, 'rtl', 'Arab', 'ar');
+      }
+      if (match[1] !== undefined) {
+        pushStrippedSegment(logical, match[1], idx + 1, 'ltr', 'Latn', 'en');
+      } else {
+        pushStrippedSegment(logical, match[0], idx, 'ltr', 'Latn', 'en');
+      }
+      cursor = idx + match[0].length;
+    }
+    if (cursor < text.length) {
+      pushStrippedSegment(logical, text.slice(cursor), cursor, 'rtl', 'Arab', 'ar');
+    }
+    return logical.length > 0 ? logical.reverse() : [{ text, start: 0, dir: 'rtl', script: 'Arab', lang: 'ar' }];
+  }
+
+  if (!/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text) && !BIDI_ISOLATE_RE.test(text)) {
+    return [{ text, start: 0, dir: 'ltr', script: 'Latn', lang: 'en' }];
+  }
+  BIDI_ISOLATE_RE.lastIndex = 0;
+  const logical: TextSegment[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(ARABIC_RUN_RE)) {
+    const idx = match.index ?? 0;
+    if (idx > cursor) {
+      pushStrippedSegment(logical, text.slice(cursor, idx), cursor, 'ltr', 'Latn', 'en');
+    }
+    pushStrippedSegment(logical, match[0], idx, 'rtl', 'Arab', 'ar');
+    cursor = idx + match[0].length;
+  }
+  if (cursor < text.length) {
+    pushStrippedSegment(logical, text.slice(cursor), cursor, 'ltr', 'Latn', 'en');
+  }
+  return logical.length > 0 ? logical : [{ text, start: 0, dir: 'ltr', script: 'Latn', lang: 'en' }];
+}
+
 export async function shape(r: Run, script: 'en' | 'ar'): Promise<Shape> {
   const warnings: string[] = [];
   const { family, fallbackWarning } = resolveFamily(r.font, script);
@@ -295,85 +371,81 @@ export async function shape(r: Run, script: 'en' | 'ar'): Promise<Shape> {
   }
 
   const font = new hb.Font(face);
-  const buffer = new hb.Buffer();
-
   const upem = face.upem;
-    font.setScale(upem, upem);
+  font.setScale(upem, upem);
 
-    // Apply variable axes if present in the binary
-    const axisInfos = face.getAxisInfos();
-    const variations: hb.Variation[] = [];
-    const requestedAxes: Record<string, number> = {
-      ...(r.axes || {}),
-    };
-    if (axisInfos.wght && requestedAxes.wght === undefined) {
-      requestedAxes.wght = r.weight;
+  // Apply variable axes if present in the binary
+  const axisInfos = face.getAxisInfos();
+  const variations: hb.Variation[] = [];
+  const requestedAxes: Record<string, number> = {
+    ...(r.axes || {}),
+  };
+  if (axisInfos.wght && requestedAxes.wght === undefined) {
+    requestedAxes.wght = r.weight;
+  }
+  if (axisInfos.wdth && requestedAxes.wdth === undefined) {
+    requestedAxes.wdth = r.width;
+  }
+  for (const [tag, info] of Object.entries(axisInfos)) {
+    if (requestedAxes[tag] !== undefined) {
+      const a = info as unknown as { min: number; default: number; max: number };
+      const clamped = Math.min(a.max, Math.max(a.min, requestedAxes[tag]));
+      variations.push(new hb.Variation(tag, clamped));
     }
-    if (axisInfos.wdth && requestedAxes.wdth === undefined) {
-      requestedAxes.wdth = r.width;
-    }
-    for (const [tag, info] of Object.entries(axisInfos)) {
-      if (requestedAxes[tag] !== undefined) {
-        const a = info as unknown as { min: number; default: number; max: number };
-        const clamped = Math.min(a.max, Math.max(a.min, requestedAxes[tag]));
-        variations.push(new hb.Variation(tag, clamped));
-      }
-    }
-    if (variations.length > 0) {
-      font.setVariations(variations);
-    }
+  }
+  if (variations.length > 0) {
+    font.setVariations(variations);
+  }
 
-    // Build OpenType feature list, preserving required Arabic shaping
-    const supportedSet = new Set(tags);
-    const features: hb.Feature[] = [];
-    for (const [tag, val] of Object.entries(r.features || {})) {
-      if (tag.length !== 4) continue;
-      if (script === 'ar' && REQUIRED_ARABIC_FEATURES.has(tag) && val === 0) {
-        warnings.push(`Required Arabic shaping feature "${tag}" cannot be disabled.`);
-        continue;
-      }
-      if (!supportedSet.has(tag)) {
-        if (val > 0) {
-          warnings.push(`OpenType feature "${tag}" is not supported by ${family.name}.`);
-        }
-        continue;
-      }
-      const spec = val <= 0 ? `-${tag}` : val === 1 ? `+${tag}` : `${tag}=${val}`;
-      const parsedFeature = hb.Feature.fromString(spec);
-      if (parsedFeature) features.push(parsedFeature);
+  // Build OpenType feature list, preserving required Arabic shaping
+  const supportedSet = new Set(tags);
+  const features: hb.Feature[] = [];
+  for (const [tag, val] of Object.entries(r.features || {})) {
+    if (tag.length !== 4) continue;
+    if (script === 'ar' && REQUIRED_ARABIC_FEATURES.has(tag) && val === 0) {
+      warnings.push(`Required Arabic shaping feature "${tag}" cannot be disabled.`);
+      continue;
     }
+    if (!supportedSet.has(tag)) {
+      if (val > 0) {
+        warnings.push(`OpenType feature "${tag}" is not supported by ${family.name}.`);
+      }
+      continue;
+    }
+    const spec = val <= 0 ? `-${tag}` : val === 1 ? `+${tag}` : `${tag}=${val}`;
+    const parsedFeature = hb.Feature.fromString(spec);
+    if (parsedFeature) features.push(parsedFeature);
+  }
 
-    buffer.addText(r.text);
+  const segments = segmentRun(r.text, script);
+  const scale = r.size / upem;
+  const missingWarned = new Set<number>();
+  const glyphs: ShapedGlyph[] = [];
+  let penX = 0;
+  const penY = 0;
+
+  for (const seg of segments) {
+    const buffer = new hb.Buffer();
+    buffer.addText(seg.text);
     buffer.setClusterLevel(hb.ClusterLevel.MONOTONE_GRAPHEMES);
-    if (script === 'ar') {
-      buffer.setDirection(hb.Direction.RTL);
-      buffer.setScript('Arab');
-      buffer.setLanguage('ar');
-    } else {
-      buffer.setDirection(hb.Direction.LTR);
-      buffer.setScript('Latn');
-      buffer.setLanguage('en');
-    }
+    buffer.setDirection(seg.dir === 'rtl' ? hb.Direction.RTL : hb.Direction.LTR);
+    buffer.setScript(seg.script);
+    buffer.setLanguage(seg.lang);
 
     hb.shape(font, buffer, features);
 
     const infos = buffer.getGlyphInfos();
     const positions = buffer.getGlyphPositions();
-    const scale = r.size / upem;
-    const missingWarned = new Set<number>();
-
-    const glyphs: ShapedGlyph[] = [];
-    let penX = 0;
-    const penY = 0;
 
     for (let i = 0; i < infos.length; i++) {
       const info = infos[i];
       const pos = positions[i];
       const gid = info.codepoint;
+      const cluster = seg.start + info.cluster;
 
-      if (gid === 0 && !missingWarned.has(info.cluster)) {
-        missingWarned.add(info.cluster);
-        const { ch, hex } = codePointAtUtf16(r.text, info.cluster);
+      if (gid === 0 && !missingWarned.has(cluster)) {
+        missingWarned.add(cluster);
+        const { ch, hex } = codePointAtUtf16(r.text, cluster);
         warnings.push(`Missing glyph for "${ch}" (U+${hex}) in ${family.name}.`);
       }
 
@@ -381,11 +453,11 @@ export async function shape(r: Run, script: 'en' | 'ar'): Promise<Shape> {
       const dy = round3(-pos.yOffset * scale);
       let advance = pos.xAdvance * scale;
 
-      if (script === 'en' && i < infos.length - 1) {
+      if (seg.dir === 'ltr' && script === 'en' && i < infos.length - 1) {
         const nextInfo = infos[i + 1];
         if (nextInfo.cluster !== info.cluster) {
-          const c1 = r.text[info.cluster] || '';
-          const c2 = r.text[nextInfo.cluster] || '';
+          const c1 = seg.text[info.cluster] || '';
+          const c2 = seg.text[nextInfo.cluster] || '';
           const pairKey = `${c1}${c2}`;
           const pairAdj = r.pairs?.[pairKey] ?? 0;
           advance += pairAdj + (r.tracking || 0);
@@ -399,7 +471,7 @@ export async function shape(r: Run, script: 'en' | 'ar'): Promise<Shape> {
 
       glyphs.push({
         id: gid,
-        cluster: info.cluster,
+        cluster,
         path,
         x,
         y,
@@ -410,6 +482,7 @@ export async function shape(r: Run, script: 'en' | 'ar'): Promise<Shape> {
 
       penX += advance;
     }
+  }
 
   return {
     glyphs,
