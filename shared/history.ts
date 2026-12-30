@@ -51,18 +51,46 @@ export function useProject(mode: Mode) {
   const act = useCallback((op: 'pin' | 'swap' | 'undo' | 'redo' | 'reset' | 'fail') => {
     if (op === 'undo') {
       setHistory(current => current.past.length ? {
-        pair: current.past[current.past.length - 1], past: current.past.slice(0, -1), future: [clone(current.pair), ...current.future],
+        pair: { ...current.past[current.past.length - 1], failure: current.pair.failure }, past: current.past.slice(0, -1), future: [{ ...clone(current.pair), failure: current.pair.failure }, ...current.future],
       } : current);
     } else if (op === 'redo') {
       setHistory(current => current.future.length ? {
-        pair: current.future[0], past: [...current.past, clone(current.pair)].slice(-HISTORY_LIMIT), future: current.future.slice(1),
+        pair: { ...current.future[0], failure: current.pair.failure }, past: [...current.past, { ...clone(current.pair), failure: current.pair.failure }].slice(-HISTORY_LIMIT), future: current.future.slice(1),
       } : current);
     } else if (op === 'pin') commit(current => ({ ...current, a: clone(current.b), failure: undefined }));
     else if (op === 'swap') commit(current => ({ ...current, a: current.b, b: current.a, failure: undefined }));
-    else if (op === 'fail') commit(current => current.failure ? current : ({ ...current, failure: clone(current.b) }));
+    else if (op === 'fail') setHistory(current => current.pair.failure ? current : { ...current, pair: { ...current.pair, failure: clone(current.pair.b) } });
     else commit(() => seed(mode));
   }, [commit, mode]);
   const critique = useCallback((value: string) => commit(current => ({ ...current, critique: value })), [commit]);
 
   return useMemo(() => ({ pair: history.pair, edit, load, act, critique, canUndo: history.past.length > 0, canRedo: history.future.length > 0 }), [history, edit, load, act, critique]);
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const show = (value: unknown) => typeof value === 'string' ? value || '(empty)' : JSON.stringify(value);
+const title = (key: string) => key.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
+
+/** Describe the first marked failure against the restored B, or pinned A if B is unchanged. */
+export function failureChanges(pair: Pair): string[] {
+  const failure = pair.failure;
+  if (!failure) return [];
+  const baseline = same(failure, pair.b) ? pair.a : pair.b;
+  const changes: string[] = [];
+  const add = (label: string, before: unknown, after: unknown) => {
+    if (!same(before, after)) changes.push(`${label}: ${show(before)} → ${show(after)}`);
+  };
+  add('Treatment', baseline.fx, failure.fx);
+  for (const key of [...new Set([...Object.keys(baseline.p), ...Object.keys(failure.p)])].sort())
+    add(`Treatment ${title(key)}`, baseline.p[key], failure.p[key]);
+  for (const script of ['en', 'ar'] as const) {
+    for (const key of ['text', 'font', 'size', 'weight', 'width', 'leading', 'baseline', 'tracking'] as const)
+      add(`${script.toUpperCase()} ${title(key)}`, baseline[script][key], failure[script][key]);
+    for (const field of ['pairs', 'axes', 'features'] as const) {
+      const before = baseline[script][field], after = failure[script][field];
+      for (const key of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort())
+        add(`${script.toUpperCase()} ${title(field)} ${key}`, before[key], after[key]);
+    }
+  }
+  return changes;
 }
