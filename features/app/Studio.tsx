@@ -9,7 +9,7 @@ import {
   type Pair,
   type Preset,
 } from '../../shared/model';
-import { useProject } from '../../shared/history';
+import { failureChanges, useProject } from '../../shared/history';
 import { download, names, read, remove, reopen, save } from '../../shared/archive';
 import { addLocal, families } from '../../shared/fonts';
 import { Proof } from '../proof/Proof';
@@ -71,7 +71,7 @@ const COPY = {
       joins: 'Joins',
       path: 'Path',
       grid: 'Grid',
-      circle: 'Circle',
+      circle: 'Circle (fixed construction)',
     },
     compareLabel: 'Comparison actions',
     pinA: 'Pin as A',
@@ -89,7 +89,7 @@ const COPY = {
     sealBlindToggle: 'Hide A / B labels (blind test)',
     sealBlindA: 'Stamp 1',
     sealBlindB: 'Stamp 2',
-    sealExampleNote: 'Example critique (for reference, not reader data): At radius 55, the kasra and fatha crowd the outer rim; at radius 75, the counter of A stays open.',
+    sealExampleNote: 'Example observation — I can distinguish the sukūn above و more easily in the second seal.',
     sealSize64: '64 px',
     sealSize240: '240 px',
     critiqueLabel: 'One-sentence critique',
@@ -148,7 +148,7 @@ const COPY = {
       joins: 'الوصلات',
       path: 'المسار',
       grid: 'الشبكة',
-      circle: 'الدائرة',
+      circle: 'الدائرة (إنشائية ثابتة)',
     },
     compareLabel: 'أدوات المقارنة',
     pinA: 'تثبيت كنسخة أ',
@@ -166,7 +166,7 @@ const COPY = {
     sealBlindToggle: 'إخفاء تسميات أ / ب (اختبار أعمى)',
     sealBlindA: 'الختم ١',
     sealBlindB: 'الختم ٢',
-    sealExampleNote: 'مثال لنقد تجريبي (للاسترشاد وليس نتيجة قرّاء): عند نصف قطر ٥٥ تزاحم الحركات الحافة؛ وعند ٧٥ تبقى فتحة الحرف واضحة.',
+    sealExampleNote: 'ملاحظة المثال — أستطيع تمييز السكون فوق و بسهولة أكبر في الختم الثاني.',
     sealSize64: '٦٤ بكسل',
     sealSize240: '٢٤٠ بكسل',
     critiqueLabel: 'نقد من جملة واحدة',
@@ -224,7 +224,8 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
 
-  const [view, setView] = useState<ViewMode>('split');
+  const [view, setView] = useState<ViewMode>(() => typeof window !== 'undefined' && window.innerWidth <= 960 ? 'single' : 'split');
+  const [side, setSide] = useState<'a' | 'b'>('b');
   const [zoom, setZoom] = useState<number>(1);
   const [guides, setGuides] = useState<string[]>([]);
   const [blindSeal, setBlindSeal] = useState<boolean>(false);
@@ -340,11 +341,14 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
       if (cleanKey === 'text' && mode === 'mix') {
         id = targetScript === 'ar' ? 'ctl-text-ar' : 'ctl-text-en';
       }
-      const container = document.getElementById(id) ?? document.getElementById(`ctl-${cleanKey}`);
+      const sealRadius = cleanKey === 'radius' ? document.getElementById('seal-radius') : null;
+      const container = sealRadius && sealRadius.offsetParent !== null
+        ? sealRadius
+        : document.getElementById(id) ?? document.getElementById(`ctl-${cleanKey}`);
       if (!container) return;
       const focusable = container.matches('textarea, input, select, button, [tabindex]')
         ? container
-        : container.querySelector<HTMLElement>('textarea, input, select, button, [tabindex]:not([tabindex="-1"])');
+        : container.querySelector<HTMLElement>('[data-focus-target="true"], textarea, input, select, button, [tabindex]:not([tabindex="-1"])');
       const target = focusable ?? container;
       target.scrollIntoView({ block: 'nearest' });
       target.focus({ preventScroll: true });
@@ -439,10 +443,7 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
   const openDrawer = (next: DrawerState, trigger: HTMLElement | null) => {
     drawerTriggerRef.current = trigger;
     setDrawer(next);
-    requestAnimationFrame(() => {
-      const target = next === 'rail' ? railRef.current : inspectorRef.current;
-      target?.querySelector<HTMLElement>('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')?.focus();
-    });
+    // The trigger owns focus until the drawer is mounted; preset focus is routed separately.
   };
 
   const closeDrawer = () => {
@@ -621,6 +622,11 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
   };
 
   const isSeal = pair.b.fx === 'seal';
+  const normalizeSealExample = (doc: Doc) => ({ ...doc, p: { ...doc.p, radius: 55, topRadius: 55, bottomRadius: 55 } });
+  const originalSeal = seed('mix');
+  const isOriginalSealExample = isSeal && JSON.stringify(normalizeSealExample(pair.a)) === JSON.stringify(normalizeSealExample(originalSeal.a))
+    && JSON.stringify(normalizeSealExample(pair.b)) === JSON.stringify(normalizeSealExample(originalSeal.b));
+  const failureDetails = failureChanges(pair);
   const activeBrief = briefs[mode];
   const activeBriefLines = briefCopy[mode] ?? [];
 
@@ -649,21 +655,11 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
             ))}
           </div>
 
-          {mode === 'mix' && (
-            <div className="studio-seg" role="group" aria-label={t.scriptLabel}>
-              {(['en', 'ar'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  className={`studio-seg-btn ${script === s ? 'active' : ''}`}
-                  aria-pressed={script === s}
-                  onClick={() => setScript(s)}
-                >
-                  {t.scripts[s]}
-                </button>
-              ))}
-            </div>
-          )}
+          <label className="studio-active-script">{t.scriptLabel}
+            <select aria-label={t.scriptLabel} value={script} onChange={(e) => setScript(e.target.value as 'en' | 'ar')}>
+              <option value="en">{t.scripts.en}</option><option value="ar">{t.scripts.ar}</option>
+            </select>
+          </label>
 
           <button
             type="button"
@@ -683,18 +679,11 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
         </div>
 
         <div className="studio-toolbar-group">
-          <div className="studio-seg" role="group" aria-label={t.viewLabel}>
-            {(['single', 'split', 'overlay'] as ViewMode[]).map((v) => (
-              <button
-                key={v}
-                type="button"
-                className={`studio-seg-btn ${view === v ? 'active' : ''}`}
-                aria-pressed={view === v}
-                onClick={() => setView(v)}
-              >
-                {t.views[v]}
-              </button>
-            ))}
+          <div className="studio-seg" role="group" aria-label={t.viewLabel} data-blind-hide={isSeal ? 'true' : undefined}>
+            <button type="button" className={`studio-seg-btn ${view === 'single' && side === 'b' ? 'active' : ''}`} aria-pressed={view === 'single' && side === 'b'} onClick={() => { setView('single'); setSide('b'); }}>B</button>
+            <button type="button" className={`studio-seg-btn ${view === 'single' && side === 'a' ? 'active' : ''}`} aria-pressed={view === 'single' && side === 'a'} onClick={() => { setView('single'); setSide('a'); }}>A</button>
+            <button type="button" className={`studio-seg-btn ${view === 'split' ? 'active' : ''}`} aria-pressed={view === 'split'} onClick={() => setView('split')}>Split</button>
+            <button type="button" className={`studio-seg-btn ${view === 'overlay' ? 'active' : ''}`} aria-pressed={view === 'overlay'} onClick={() => setView('overlay')}>{t.views.overlay}</button>
           </div>
 
           <div className="studio-zoom" role="group" aria-label={t.zoomLabel}>
@@ -766,7 +755,7 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
       )}
 
       {/* Main 3-Column Studio Grid */}
-      <div className="studio-workspace">
+    <div className="studio-workspace" data-view={view} data-side={side} data-blind={blindSeal && isSeal ? 'true' : 'false'} data-inspector-collapsed={inspectorCollapsed ? 'true' : 'false'}>
         {/* Mobile Drawer Backdrop */}
         {drawer !== 'none' && (
           <div className="drawer-backdrop" onClick={closeDrawer} aria-hidden="true" />
@@ -828,7 +817,7 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
             )}
             {railTab === 'archive' && (
               <section className="studio-archive">
-                <div className="field">
+                <div className="field" data-blind-hide={isSeal ? 'true' : undefined}>
                   <label htmlFor="studio-critique">{t.critiqueLabel}</label>
                   <textarea
                     id="studio-critique"
@@ -908,28 +897,15 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
         {/* Center Dominant Proof Stage */}
         <section className="proof-stage" aria-label={t.viewLabel}>
           <div className="stage-controls">
-            <div className="stage-compare" role="group" aria-label={t.compareLabel}>
-              <button type="button" className="studio-btn" onClick={() => act('pin')}>{t.pinA}</button>
-              <button type="button" className="studio-btn" onClick={() => act('swap')}>{t.swapAB}</button>
-              <button
-                type="button"
-                className="studio-btn"
-                onClick={() => {
-                  act('fail');
-                  setFeedback({ kind: 'info', text: t.msgFailure });
-                }}
-              >
-                {t.markFailure}
-              </button>
-              <button type="button" className="studio-btn" disabled={!canUndo} onClick={() => act('undo')}>
-                {t.undo}
-              </button>
-              <button type="button" className="studio-btn" disabled={!canRedo} onClick={() => act('redo')}>
-                {t.redo}
-              </button>
-              <button type="button" className="studio-btn" onClick={() => act('reset')}>{t.reset}</button>
+            <div className="stage-radius" hidden={!isSeal} data-blind-hide="true">
+              <label className="stage-radius-label" htmlFor="seal-radius">Radius</label>
+              <input id="seal-radius" type="range" min="40" max="90" step="1" value={Number(pair.b.p.radius ?? 75)} onChange={(e) => edit({ p: { ...pair.b.p, radius: Number(e.target.value), topRadius: Number(e.target.value), bottomRadius: Number(e.target.value) } })} />
+              <output className="stage-radius-val" htmlFor="seal-radius">{pair.b.p.radius ?? 75}</output>
+              <p className="stage-radius-prompt">Move B from 75 toward 55. Where do the marks or letters first become hard to distinguish?</p>
             </div>
-
+            <details className="stage-tools" data-blind-hide={isSeal ? 'true' : undefined}>
+             <summary>Guides &amp; tools</summary>
+             <div className="stage-tools-body">
             <div className="stage-guides" role="group" aria-label={t.guidesLabel}>
               {GUIDE_KEYS.map((g) => (
                 <button
@@ -943,43 +919,38 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
                 </button>
               ))}
             </div>
+             <div className="stage-compare" role="group" aria-label={t.compareLabel}>
+              <button type="button" className="studio-btn" onClick={() => act('pin')}>{t.pinA}</button>
+              <button type="button" className="studio-btn" onClick={() => act('swap')}>{t.swapAB}</button>
+              <button type="button" className="studio-btn" onClick={() => { act('fail'); setFeedback({ kind: 'info', text: t.msgFailure }); }}>{t.markFailure}</button>
+              <button type="button" className="studio-btn" disabled={!canUndo} onClick={() => act('undo')}>{t.undo}</button>
+              <button type="button" className="studio-btn" disabled={!canRedo} onClick={() => act('redo')}>{t.redo}</button>
+              <button type="button" className="studio-btn" onClick={() => act('reset')}>{t.reset}</button>
+             </div>
+             </div>
+            </details>
           </div>
 
           {pair.failure && (
             <div className="stage-failure-bar" role="status">
               <span>
-                {t.failureBadge} — {pair.failure.fx} (radius {pair.failure.p.radius ?? defaults.radius}, angle {pair.failure.p.angle ?? 0}°)
+                {t.failureBadge}: {failureDetails.length ? failureDetails.join(' · ') : pair.failure.fx}
               </span>
             </div>
           )}
 
           {/* Proof Viewport */}
-          <div className={`proof-grid-stage view-${view}`}>
-            {view !== 'single' ? (
-              <figure id="proof-a" className="proof-card">
-                <figcaption className="proof-caption">
-                  {blindSeal && isSeal ? t.sealBlindA : t.proofA}
-                </figcaption>
-                <div className="proof-zoom-frame" style={{ transform: `scale(${zoom})` }}>
-                  <Proof d={pair.a} t={0} guides={guides} />
-                </div>
-              </figure>
-            ) : (
-              /* Offscreen A keeps PNG comparison export working in single view */
-              <div id="proof-a" className="sr-only" aria-hidden="true">
-                <Proof d={pair.a} t={0} guides={[]} />
-              </div>
-            )}
-
-            <figure id="proof-b" className="proof-card">
-              <figcaption className="proof-caption">
-                {blindSeal && isSeal ? t.sealBlindB : t.proofB}
-              </figcaption>
-              <div className="proof-zoom-frame" style={{ transform: `scale(${zoom})` }}>
-                <Proof d={pair.b} t={pair.b.fx === 'motion' ? clock.t : 0} guides={guides} />
-              </div>
+          <div className="stage-comparison">
+            <figure id="proof-a" className="proof-card" data-proof="a">
+              {view !== 'overlay' && <figcaption className="proof-caption" data-blind-hide={isSeal ? 'true' : undefined}>{t.proofA}</figcaption>}
+              <div className="proof-zoom-frame" style={{ transform: `scale(${zoom})` }}><Proof d={pair.a} t={0} guides={guides} /></div>
+            </figure>
+            <figure id="proof-b" className="proof-card" data-proof="b">
+              {view !== 'overlay' && <figcaption className="proof-caption" data-blind-hide={isSeal ? 'true' : undefined}>{t.proofB}</figcaption>}
+              <div className="proof-zoom-frame" style={{ transform: `scale(${zoom})` }}><Proof d={pair.b} t={pair.b.fx === 'motion' ? clock.t : 0} guides={guides} /></div>
             </figure>
           </div>
+          {view === 'overlay' && <div className="stage-legend" data-blind-hide={isSeal ? 'true' : undefined}><span className="stage-legend-item">{t.proofA}</span><span className="stage-legend-item">{t.proofB}</span></div>}
 
           {/* Small-size preview (64px) & Featured Circular Wordmark Exercise (64px + 240px) */}
           {isSeal ? (
@@ -1031,7 +1002,7 @@ export function Studio({ preset, onConsumePreset, onModeChange, returnRoute, onB
                 </div>
               </div>
 
-              <p className="seal-example-note">{t.sealExampleNote}</p>
+              {isOriginalSealExample && !blindSeal && <p className="seal-example-note">{t.sealExampleNote}</p>}
             </section>
           ) : (
             <div className="small-preview-strip">
